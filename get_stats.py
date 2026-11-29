@@ -144,10 +144,8 @@ def generate_tracks_report() -> Path:
     today  = datetime.today()
     window = timedelta(days=RECENT_DAYS)
     recent_map: dict = {} # (artist, track) -> played in the last RECENT_DAYS days
-    first_played: dict = {}  # (artist, track) -> date of the first record (ISO, for sorting)
-    last_index: dict = {}    # (artist, track) -> index of its latest valid play
-    gap_map: dict = {}       # (artist, track) -> valid plays between its two most recent plays
-    valid_index = 0          # data is chronological, so this is a running play counter
+    first_played: dict = {}  # (artist, track) -> date of the first valid play (ISO, for sorting)
+    last_played: dict = {}   # (artist, track) -> date of the latest valid play (ISO, for sorting)
 
     for entry in data:
         artist  = entry.artist
@@ -160,17 +158,15 @@ def generate_tracks_report() -> Path:
         if track not in tracks_by_artist[artist]:
             tracks_by_artist[artist][track] = {"plays": 0, "valid_plays": 0}
             recent_map[key] = False
-            first_played[key] = date.strftime("%Y-%m-%d")
 
         tracks_by_artist[artist][track]["plays"] += 1
         if is_play(seconds):
             tracks_by_artist[artist][track]["valid_plays"] += 1
+            # Short plays (skips) don't count for first/last played; data is chronological
+            first_played.setdefault(key, date.strftime("%Y-%m-%d"))
+            last_played[key] = date.strftime("%Y-%m-%d")
             if date >= today - window:
                 recent_map[key] = True
-            if key in last_index:
-                gap_map[key] = valid_index - last_index[key] - 1
-            last_index[key] = valid_index
-            valid_index += 1
 
     sorted_artists = OrderedDict(
         (a, OrderedDict(sorted(t.items(), key=lambda x: sort_key(x[0]))))
@@ -191,8 +187,8 @@ def generate_tracks_report() -> Path:
                 "totalPlays": stats["plays"],
                 "perc":       perc,
                 "recent":     recent,
-                "gap":        gap_map.get((artist, track)),
-                "firstPlayed": first_played[(artist, track)],
+                "firstPlayed": first_played.get((artist, track)),  # None if only short plays
+                "lastPlayed":  last_played.get((artist, track)),
                 "key":        feats.song_key(artist, track),
             })
 

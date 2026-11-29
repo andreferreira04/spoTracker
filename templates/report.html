@@ -182,7 +182,7 @@
 	<main>
 		<section class="intro">
 			<h2 class="intro-title">Tracks</h2>
-			<p class="intro-text">Detailed analysis of your Spotify listening history, sorted by plays.</p>
+			<p class="intro-text">Detailed analysis of your Spotify listening history, sorted by plays. First and last played dates only count plays listened past {{ min_listen }} s.</p>
 		</section>
 
 		<p class="spotify-status" id="auth-status" role="status"></p>
@@ -254,8 +254,8 @@
 							<th onclick="sortBy(1)" id="th-1">Track <em class="sort-icon">↕</em></th>
 							<th onclick="sortBy(2)" id="th-2" class="num">Plays <em class="sort-icon">↕</em></th>
 							<th onclick="sortBy(3)" id="th-3" class="num">% <em class="sort-icon">↕</em></th>
-							<th onclick="sortBy(4)" id="th-4" class="num" title="Songs played between the two most recent plays of this track">Gap <em class="sort-icon">↕</em></th>
-							<th onclick="sortBy(5)" id="th-5" class="num">First Played <em class="sort-icon">↕</em></th>
+							<th onclick="sortBy(4)" id="th-4" class="num" title="Only plays listened past {{ min_listen }} s count">First Played <em class="sort-icon">↕</em></th>
+							<th onclick="sortBy(5)" id="th-5" class="num" title="Only plays listened past {{ min_listen }} s count">Last Played <em class="sort-icon">↕</em></th>
 						</tr>
 					</thead>
 					<tbody id="tbody"></tbody>
@@ -325,13 +325,13 @@ function applyFilters() {
 }
 
 // ── Sorting ───────────────────────────────────────────────────────────────────
-const SORT_KEYS = ["artist", "track", "validPlays", "perc", "gap", "firstPlayed"];
+const SORT_KEYS = ["artist", "track", "validPlays", "perc", "firstPlayed", "lastPlayed"];
 function applySort() {
 	if (lastSortCol < 0) return;
 	const key = SORT_KEYS[lastSortCol];
 	filteredData.sort((a, b) => {
 		const va = a[key], vb = b[key];
-		// Tracks without a gap (played fewer than twice) always go last
+		// Tracks with only short plays have no dates and always go last
 		if (va === null || vb === null) return (va === null) - (vb === null);
 		const cmp = typeof va === "string" ? compareText(va, vb) : va - vb;
 		return sortAsc ? cmp : -cmp;
@@ -356,6 +356,9 @@ function sortBy(col) {
 }
 
 // ── Render ─────────────────────────────────────────────────────────────────────
+// ISO "yyyy-mm-dd" → "dd-mm-yyyy"; null (only short plays) → "—"
+const formatDate = d => d === null ? "—" : d.split("-").reverse().join("-");
+
 function renderPage() {
 	const start  = currentPage * pageSize;
 	const slice  = filteredData.slice(start, Math.min(start + pageSize, filteredData.length));
@@ -370,8 +373,8 @@ function renderPage() {
 			`<td translate="no">${t.track}${badge}</td>` +
 			`<td class="num">${t.validPlays}/${t.totalPlays}</td>` +
 			`<td class="num perc-cell ${percClass}">${t.perc}%</td>` +
-			`<td class="num cell-soft">${t.gap === null ? "—" : t.gap}</td>` +
-			`<td class="num cell-soft">${t.firstPlayed.split("-").reverse().join("-")}</td>`;
+			`<td class="num cell-soft">${formatDate(t.firstPlayed)}</td>` +
+			`<td class="num cell-soft">${formatDate(t.lastPlayed)}</td>`;
 		frag.appendChild(tr);
 	});
 
