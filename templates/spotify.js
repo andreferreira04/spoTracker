@@ -30,10 +30,12 @@ const Spotify = (() => {
 	function notify() { listeners.forEach(fn => fn(state)); }
 
 	// ── Local API (served by the SpoTracker tray app) ────────────────────────
-	async function api(path, method = "GET") {
+	async function api(path, method = "GET", body) {
 		let resp;
+		const options = body === undefined ? { method }
+			: { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 		try {
-			resp = await fetch(`${API_BASE}${path}`, { method });
+			resp = await fetch(`${API_BASE}${path}`, options);
 		} catch (e) {
 			const err = new Error("SpoTracker isn't running. Start it from the Start Menu to use Spotify features.");
 			err.offline = true;

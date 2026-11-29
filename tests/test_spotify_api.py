@@ -168,3 +168,104 @@ def test_query_prefers_discovered_hash():
         assert spotify_api._query("profileAttributes") == spotify_api.DEFAULT_QUERIES["profileAttributes"]
     finally:
         spotify_api._queries_file.unlink()
+
+
+# ── Playlists made from the reports ───────────────────────────────────────────
+def _search_result(*tracks):
+    return {"searchV2": {"tracksV2": {"items": [
+        {"item": {"data": {"uri": uri, "name": name,
+                           "artists": {"items": [{"profile": {"name": a}} for a in artists]}}}}
+        for uri, name, artists in tracks
+    ]}}}
+
+
+def test_search_track_prefers_the_same_song(monkeypatch):
+    result = _search_result(
+        ("spotify:track:cover", "Distante", ["Someone Else"]),
+        ("spotify:track:real", "Distante (feat. X)", ["GROGNation"]),
+    )
+    monkeypatch.setattr(spotify_api, "_pathfinder", lambda *a, **k: result)
+    key = feats.song_key("GROGNation", "Distante")
+    assert spotify_api._search_track("t", "GROGNation", "Distante", key) == "spotify:track:real"
+
+
+def test_search_track_accepts_a_remaster_but_not_another_artist(monkeypatch):
+    remaster = _search_result(("spotify:track:r", "Song - Remastered 2011", ["Band"]))
+    monkeypatch.setattr(spotify_api, "_pathfinder", lambda *a, **k: remaster)
+    assert spotify_api._search_track("t", "Band", "Song", feats.song_key("Band", "Song")) == "spotify:track:r"
+    other = _search_result(("spotify:track:o", "Song", ["Other Band"]))
+    monkeypatch.setattr(spotify_api, "_pathfinder", lambda *a, **k: other)
+    assert spotify_api._search_track("t", "Band", "Song", feats.song_key("Band", "Song")) is None
+
+
+def test_resolve_uses_playlists_then_searches_and_caches(monkeypatch, tmp_path):
+    monkeypatch.setattr(spotify_api, "_playlists_file", tmp_path / "playlists.json")
+    monkeypatch.setattr(spotify_api, "_track_uri_file", tmp_path / "tracks.json")
+    known_key = feats.song_key("A", "Known")
+    (tmp_path / "playlists.json").write_text(json.dumps({"spotify:playlist:1": {"playlist": {
+        "tracks": [{"uri": "spotify:track:known", "keys": [known_key]}]}}}), "utf-8")
+    searches = []
+
+    def search(token, artist, title, key):
+        searches.append(title)
+        return "spotify:track:found" if title == "New" else None
+    monkeypatch.setattr(spotify_api, "_search_track", search)
+
+    songs = [{"artist": "A", "title": "Known"}, {"artist": "B", "title": "New"}, {"artist": "C", "title": "Gone"}]
+    assert spotify_api.resolve_track_uris("t", songs) == ["spotify:track:known", "spotify:track:found", None]
+    assert searches == ["New", "Gone"]
+    # second time the found song comes from the cache
+    searches.clear()
+    assert spotify_api.resolve_track_uris("t", songs[1:2]) == ["spotify:track:found"]
+    assert searches == []
+
+
+def test_add_to_playlist_keeps_the_order(monkeypatch):
+    calls = []
+    monkeypatch.setattr(spotify_api, "_pathfinder", lambda token, op, v: calls.append((op, v["playlistItemUris"])))
+    uris = [f"spotify:track:{i}" for i in range(250)]
+    spotify_api.add_to_playlist("t", "spotify:playlist:p", uris)
+    # every call adds at the top, so the last chunk goes first
+    assert [op for op, _ in calls] == ["addToPlaylist"] * 3
+    assert [c[0] for _, c in calls] == [uris[200], uris[100], uris[0]]
+    assert sum((c for _, c in reversed(calls)), []) == uris
+
+
+def test_create_playlist(monkeypatch):
+    requests = []
+
+    def request(url, token, body=None):
+        requests.append((url, body))
+        return {"uri": "spotify:playlist:new"} if url.endswith("/playlist/v2/playlist") else {}
+    added = []
+    monkeypatch.setattr(spotify_api, "get_access_token", lambda: "t")
+    monkeypatch.setattr(spotify_api, "load_token", lambda: {"profile": {"username": "me"}})
+    monkeypatch.setattr(spotify_api, "resolve_track_uris", lambda t, songs: ["spotify:track:1", None, "spotify:track:1"])
+    monkeypatch.setattr(spotify_api, "_request", request)
+    monkeypatch.setattr(spotify_api, "add_to_playlist", lambda t, p, uris: added.append((p, uris)))
+
+    songs = [{"artist": "A", "title": "1"}, {"artist": "B", "title": "2"}, {"artist": "A", "title": "1"}]
+    r = spotify_api.create_playlist("  Top 50 ", songs)
+    assert r["uri"] == "spotify:playlist:new" and r["name"] == "Top 50" and r["added"] == 1
+    assert r["missing"] == [{"artist": "B", "title": "2"}]
+    assert added == [("spotify:playlist:new", ["spotify:track:1"])]
+    # the body of create-playlist.md
+    assert requests[0][1] == {"ops": [{"kind": "UPDATE_LIST_ATTRIBUTES",
+                                       "updateListAttributes": {"newAttributes": {"values": {"name": "Top 50"}}}}]}
+    assert requests[1][0].endswith("/playlist/v2/user/me/rootlist/changes")
+
+
+def test_create_playlist_needs_a_name_and_songs():
+    with pytest.raises(spotify_api.SpotifyError):
+        spotify_api.create_playlist(" ", [{"artist": "A", "title": "1"}])
+    with pytest.raises(spotify_api.SpotifyError):
+        spotify_api.create_playlist("x", [])
+
+
+def test_create_playlist_survives_a_failed_library_update(monkeypatch):
+    def request(url, token, body=None):
+        if url.endswith("/rootlist/changes"):
+            raise spotify_api.SpotifyError(502, "Spotify returned HTTP 400.")
+        return {"uri": "spotify:playlist:new", "revision": "AAAA"}
+    monkeypatch.setattr(spotify_api, "_request", request)
+    assert spotify_api._create_empty_playlist("t", "me", "Ruff Baby") == "spotify:playlist:new"

@@ -26,6 +26,7 @@ LOW_PERC_THRESHOLD  = _settings["low_perc_threshold"]   # "Low %" filter and red
 HIGH_PERC_THRESHOLD = _settings["high_perc_threshold"]  # green colour in Tracks
 RECENT_DAYS         = _settings["recent_days"]          # "Recent" in Tracks and the listening heatmap
 SHORT_HISTORY_DAYS  = 90   # below this, the Overview suggests importing the Spotify history
+PLAYLIST_SIZE       = 50   # songs in the playlists made from the stats (Playlists page)
 
 data = []
 
@@ -574,6 +575,9 @@ def generate_playlists_page() -> Path:
     songs: dict = {}   # song key -> [artist, track, seconds, plays, last played (ISO date)]
     dates: dict = {}   # "dd-mm-yyyy" -> ISO date (dates repeat a lot)
     total_seconds = 0
+    this_month = datetime.today().strftime("%Y-%m")
+    month: Counter = Counter()                       # song key -> plays this month ("Top 50 this month")
+    by_hour = [Counter() for _ in range(24)]         # hour -> song key -> plays ("Most played at 2 AM")
     for entry in data:
         if entry.date not in dates:
             try:
@@ -583,15 +587,24 @@ def generate_playlists_page() -> Path:
         day = dates[entry.date]
         sec = entry.seconds_listened
         total_seconds += sec
-        song = songs.setdefault(feats.song_key(entry.artist, entry.track), [entry.artist, entry.track, 0, 0, ""])
+        key = feats.song_key(entry.artist, entry.track)
+        song = songs.setdefault(key, [entry.artist, entry.track, 0, 0, ""])
         song[2] += sec
         if is_play(sec):
             song[3] += 1
+            if day.startswith(this_month):
+                month[key] += 1
+            hour = entry.time.split(":", 1)[0]
+            if hour.isdigit() and int(hour) < 24:
+                by_hour[int(hour)][key] += 1
         if day > song[4]:
             song[4] = day
 
     history = {
         "songs": songs,
+        "size": PLAYLIST_SIZE,
+        "month":{"id": this_month, "top": month.most_common(PLAYLIST_SIZE)},
+        "byHour": [c.most_common(PLAYLIST_SIZE) for c in by_hour],
         "totalSeconds": total_seconds,
         "since": min((d for d in dates.values() if d), default=""),
     }

@@ -25,6 +25,7 @@ POST /api/auth/logout     forget the token and the browser session
 GET  /api/profile         the user's Spotify profile (get-spotify-profile.md)
 GET  /api/artist?name=X   an artist's Spotify page (get-artist-profile.md)
 GET  /api/playlists       the user's playlists and their tracks (?refresh=1 skips the cache)
+POST /api/playlists/create  new playlist from report songs: {name, tracks: [{key, artist, title, uri?}]}
 
 The reports are opened from file://, so browsers send ``Origin: null``. Any
 other origin is refused, so websites can't use the user's token.
@@ -45,12 +46,14 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
+import feats
 import platform_utils as pu
 
 PORT = 47815
 
 TOKEN_URL_MARK = "open.spotify.com/api/token"
 PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v2/query"
+SPCLIENT_URL = "https://spclient.wg.spotify.com"
 
 LIKED_SONGS_PAGE = "https://open.spotify.com/collection/tracks"
 PLAYLIST_PAGE = 100
@@ -82,7 +85,14 @@ DEFAULT_QUERIES = {
         "uri": "", "offset": 0, "limit": 100, "enableWatchFeedEntrypoint": False,
         "includeEpisodeContentRatingsV2": False,
     }),
+    # Add tracks to a playlist (add-to-playlist.md). The web player only sends it
+    # when the user edits a playlist, so discovery never sees it: only this value.
+    "addToPlaylist": ("b907ad6b088d5bf7680fa81198996d58398c2d55dfcdf59fcc959e0be98a418a", {
+        "playlistItemUris": [], "playlistUri": "",
+        "newPosition": {"moveType": "TOP_OF_PLAYLIST", "fromUid": None}, "interactionId": None,
+    }),
 }
+ADD_CHUNK = 100  # tracks per addToPlaylist call
 DISCOVERY_ARTIST_ID = "4gzpq5DPGxSnKTe4SA8HAU"  # Coldplay: any artist page works
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -95,6 +105,7 @@ _browser_profile = _data_dir / "spotify-browser"
 _artist_uri_file = _data_dir / "spotify_artists.json"
 _queries_file = _data_dir / "spotify_queries.json"
 _playlists_file = _data_dir / "spotify_playlists.json"
+_track_uri_file = _data_dir / "spotify_tracks.json"
 
 
 class NotAuthenticated(Exception):
@@ -517,6 +528,7 @@ class OutdatedQuery(SpotifyError):
 
 
 def _request(url, access_token, body=None):
+    """GET (or POST with a JSON body) a Spotify endpoint as the web player does; returns the JSON (or {})."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = Request(url, data=data, method="POST" if body is not None else "GET")
     req.add_header("Authorization", f"Bearer {access_token}")
@@ -529,7 +541,8 @@ def _request(url, access_token, body=None):
         req.add_header("Content-Type", "application/json;charset=UTF-8")
     try:
         with urlopen(req, timeout=15) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
     except HTTPError as e:
         if e.code == 401:
             raise NotAuthenticated("Spotify rejected the token. Log in again.")
@@ -830,6 +843,126 @@ def fetch_playlists(refresh=False):
         }
 
 
+# ── Playlists made from the reports ──────────────────────────────────────────
+# The reports know songs by artist and title (the CSV has no Spotify ids), so
+# each song is matched to a track uri: first the user's own playlists (already
+# fetched for the Playlists page), then a cache of earlier searches, then a
+# search like the web player's. Only confident matches are used.
+def _search_track(token, artist, title, key):
+    """Track uri for a song from the history, or None if no result clearly is that song."""
+    data = _pathfinder(token, "searchDesktop", {"searchTerm": f"{artist} {title}", "limit": 10})
+    search = data.get("searchV2") or {}
+    items = (search.get("tracksV2") or search.get("tracks") or {}).get("items") or []
+    loose = None
+    for it in items:
+        t = (it.get("item") or it).get("data") or {}
+        uri = t.get("uri") or ""
+        if not uri.startswith("spotify:track:"):
+            continue
+        artists = [(a.get("profile") or {}).get("name") for a in (t.get("artists") or {}).get("items") or []]
+        if key in track_keys(t.get("name"), artists):
+            return uri
+        # Same artist and one title contains the other ("Song" vs "Song - Remastered 2011")
+        name, wanted = _norm(t.get("name") or ""), _norm(title)
+        same_artist = _norm(artist) in {_norm(a or "") for a in artists}
+        if loose is None and same_artist and name and wanted and (wanted in name or name in wanted):
+            loose = uri
+    return loose
+
+
+def resolve_track_uris(token, songs):
+    """[uri or None] for songs [{key, artist, title, uri?}], caching what searches find."""
+    known = {}
+    with _store_lock:
+        for entry in _read_json(_playlists_file, {}).values():
+            for t in (entry.get("playlist") or {}).get("tracks") or []:
+                for k in t.get("keys") or []:
+                    known.setdefault(k, t.get("uri"))
+        cache = _read_json(_track_uri_file, {})
+
+    result, found = [], {}
+    for s in songs:
+        artist, title = str(s.get("artist") or ""), str(s.get("title") or "")
+        key = s.get("key") or feats.song_key(artist, title)
+        uri = s.get("uri") or known.get(key) or cache.get(key) or found.get(key)
+        if not uri and artist and title:
+            uri = _search_track(token, artist, title, key)
+            if uri:
+                found[key] = uri
+        result.append(uri if isinstance(uri, str) and uri.startswith("spotify:track:") else None)
+
+    if found:
+        with _store_lock:
+            cache = _read_json(_track_uri_file, {})
+            cache.update(found)
+            _track_uri_file.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
+    return result
+
+
+def _create_empty_playlist(token, username, name):
+    """Create an empty playlist (create-playlist.md); the tracks go in with addToPlaylist.
+
+    Then it is put at the top of the user's library through the rootlist, like
+    the web player's "Create playlist". That second call isn't captured in the
+    docs, so it is best effort: the playlist exists either way.
+    """
+    created = _request(f"{SPCLIENT_URL}/playlist/v2/playlist", token, {
+        "ops": [{"kind": "UPDATE_LIST_ATTRIBUTES",
+                 "updateListAttributes": {"newAttributes": {"values": {"name": name}}}}],
+    })
+    uri = created.get("uri") or ""
+    if not uri.startswith("spotify:playlist:"):
+        raise SpotifyError(502, "Spotify didn't create the playlist.")
+    try:
+        _request(f"{SPCLIENT_URL}/playlist/v2/user/{username}/rootlist/changes", token, {
+            "deltas": [{
+                "ops": [{"kind": "ADD", "add": {
+                    "items": [{"uri": uri, "attributes": {"timestamp": str(int(time.time() * 1000))}}],
+                    "addFirst": True,
+                }}],
+                "info": {"source": {"client": "WEBPLAYER"}},
+            }],
+            "wantResultingRevisions": False, "wantSyncResult": False, "nonces": [],
+        })
+    except SpotifyError:
+        pass
+    return uri
+
+
+def add_to_playlist(token, playlist_uri, track_uris):
+    """Add tracks in this order (add-to-playlist.md). Each call puts its tracks at
+    the top, so the chunks go in from last to first."""
+    chunks = [track_uris[i:i + ADD_CHUNK] for i in range(0, len(track_uris), ADD_CHUNK)]
+    for chunk in reversed(chunks):
+        _pathfinder(token, "addToPlaylist", {"playlistUri": playlist_uri, "playlistItemUris": chunk})
+
+
+def create_playlist(name, songs):
+    """Create a playlist from report songs. Returns the playlist and the songs not found on Spotify."""
+    name = " ".join(str(name or "").split())[:100]
+    if not name:
+        raise SpotifyError(400, "The playlist needs a name.")
+    songs = songs[:500]
+    if not songs:
+        raise SpotifyError(400, "There are no songs to add.")
+    token = get_access_token()
+    uris = resolve_track_uris(token, songs)
+    unique = list(dict.fromkeys(u for u in uris if u))
+    if not unique:
+        raise SpotifyError(404, "None of these songs were found on Spotify.")
+    me = (load_token() or {}).get("profile") or fetch_profile()
+    playlist_uri = _create_empty_playlist(token, me["username"], name)
+    add_to_playlist(token, playlist_uri, unique)
+    return {
+        "uri": playlist_uri,
+        "url": f"https://open.spotify.com/playlist/{playlist_uri.rsplit(':', 1)[-1]}",
+        "name": name,
+        "added": len(unique),
+        "missing": [{"artist": s.get("artist"), "title": s.get("title")}
+                    for s, u in zip(songs, uris) if not u],
+    }
+
+
 # ── HTTP server ───────────────────────────────────────────────────────────────
 class Handler(BaseHTTPRequestHandler):
     def _origin_allowed(self):
@@ -859,6 +992,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._dispatch("POST")
+
+    def _json_body(self):
+        try:
+            length = min(int(self.headers.get("Content-Length") or 0), 1_000_000)
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, OSError):
+            return {}
+        return body if isinstance(body, dict) else {}
 
     def _dispatch(self, verb):
         if not self._origin_allowed():
@@ -896,6 +1037,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, fetch_artist(name))
             if route == ("GET", "/api/playlists"):
                 return self._send(200, fetch_playlists(refresh=(query.get("refresh") or [""])[0] == "1"))
+            if route == ("POST", "/api/playlists/create"):
+                body = self._json_body()
+                tracks = body.get("tracks") if isinstance(body.get("tracks"), list) else []
+                return self._send(200, create_playlist(body.get("name"),
+                                                       [t for t in tracks if isinstance(t, dict)]))
             return self._send(404, {"error": "Not found"})
         except NotAuthenticated as e:
             return self._send(401, {"error": str(e)})
