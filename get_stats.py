@@ -293,15 +293,14 @@ def generate_overview() -> Path:
         for k, v in top_tracks
     ]
 
+    all_artists = [
+        {"artist": a, "plays": d["plays"], "tracks": len(d["tracks"]), "seconds": d["seconds"]}
+        for a, d in artist_agg.items()
+    ]
     # Top 5 artists by plays
-    top_artists = sorted(
-        [
-            {"artist": a, "plays": d["plays"], "tracks": len(d["tracks"]), "seconds": d["seconds"]}
-            for a, d in artist_agg.items()
-        ],
-        key=lambda x: x["plays"],
-        reverse=True,
-    )[:5]
+    top_artists = sorted(all_artists, key=lambda x: x["plays"], reverse=True)[:5]
+    # Top 5 artists by listening time (ranked independently of plays)
+    top_artists_by_time = sorted(all_artists, key=lambda x: x["seconds"], reverse=True)[:5]
 
     # Weekday activity (minutes)
     day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -382,6 +381,7 @@ def generate_overview() -> Path:
         "distinctTracks":  len(track_set),
         "topTracks":      top_tracks_list,
         "topArtists":     top_artists,
+        "topArtistsByTime": top_artists_by_time,
         "weekdayActivity": weekday_activity,
         "recentActivity":  recent_activity,
         "heatmap":         heatmap,
@@ -465,7 +465,8 @@ def generate_stats_page(overview_data: dict) -> Path:
     stats_data = {
         "weekdayActivity":  overview_data["weekdayActivity"],
         "topArtists":       overview_data["topArtists"],
-        "heatmap":          overview_data["heatmap"],
+        "topArtistsByTime": overview_data["topArtistsByTime"],
+        "heatmap":         overview_data["heatmap"],
         "currentStreak":    current_streak,
         "bestStreak":       best_streak,
         "totalDaysTracked": len(sorted_dates),

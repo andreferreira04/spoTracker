@@ -237,7 +237,7 @@ function init() {
 
 	// ── Top Artists by Time (meter bars) ─────────────────────────
 	const timeList = document.getElementById("artist-time-bars");
-	const topByTime = [...STATS.topArtists].sort((a, b) => b.seconds - a.seconds).slice(0, 8);
+	const topByTime = STATS.topArtistsByTime || [];
 	const maxSec = topByTime.length > 0 ? topByTime[0].seconds : 1;
 	topByTime.forEach(a => {
 		const pct = Math.round((a.seconds / maxSec) * 100);
