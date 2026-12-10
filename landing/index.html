@@ -317,19 +317,34 @@
 					<button class="tab active" role="tab" id="tab-overview" aria-selected="true" aria-controls="panel-overview" data-i18n="tabOverview">Overview</button>
 					<button class="tab" role="tab" id="tab-tracks" aria-selected="false" aria-controls="panel-tracks" tabindex="-1" data-i18n="tabTracks">Tracks</button>
 					<button class="tab" role="tab" id="tab-artists" aria-selected="false" aria-controls="panel-artists" tabindex="-1" data-i18n="tabArtists">Top artists</button>
+					<button class="tab" role="tab" id="tab-playlists" aria-selected="false" aria-controls="panel-playlists" tabindex="-1" data-i18n="tabPlaylists">Playlists</button>
+					<button class="tab" role="tab" id="tab-stats" aria-selected="false" aria-controls="panel-stats" tabindex="-1" data-i18n="tabStats">Stats</button>
+					<button class="tab" role="tab" id="tab-share" aria-selected="false" aria-controls="panel-share" tabindex="-1" data-i18n="tabShare">Share</button>
 				</div>
 			</div>
 			<figure class="report-panel" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
-				<div class="report-shot"><img src="screenshots/overview.png" alt="SpoTracker overview report showing total listening time, top artists and plays per weekday" width="1588" height="860" loading="lazy" /></div>
+				<div class="report-shot"><img src="screenshots/overview.png" alt="SpoTracker overview report showing minutes listened, play count, most played tracks and minutes per weekday" width="2160" height="1350" loading="lazy" /></div>
 				<figcaption class="report-caption" data-i18n="reportsCap1">The overview shows your total listening time, top artists and the days of the week you listen most.</figcaption>
 			</figure>
 			<figure class="report-panel" role="tabpanel" id="panel-tracks" aria-labelledby="tab-tracks" hidden>
-				<div class="report-shot"><img src="screenshots/tracks.png" alt="SpoTracker tracks report listing every song with play count and total listening time" width="1598" height="862" loading="lazy" /></div>
+				<div class="report-shot"><img src="screenshots/tracks.png" alt="SpoTracker tracks report listing every song with plays, completion percentage and first and last played dates" width="2160" height="1350" loading="lazy" /></div>
 				<figcaption class="report-caption" data-i18n="reportsCap2">The tracks report lists every song you have played, with play count and total listening time.</figcaption>
 			</figure>
 			<figure class="report-panel" role="tabpanel" id="panel-artists" aria-labelledby="tab-artists" hidden>
-				<div class="report-shot"><img src="screenshots/top-artists.png" alt="SpoTracker top artists report ranking artists by total listening time" width="1595" height="868" loading="lazy" /></div>
+				<div class="report-shot"><img src="screenshots/top-artists.png" alt="SpoTracker top artists report ranking artists by plays and listening time, with a date range filter" width="2160" height="1350" loading="lazy" /></div>
 				<figcaption class="report-caption" data-i18n="reportsCap3">Top artists ranks the artists you listen to by total listening time.</figcaption>
+			</figure>
+			<figure class="report-panel" role="tabpanel" id="panel-playlists" aria-labelledby="tab-playlists" hidden>
+				<div class="report-shot"><img src="screenshots/playlists.png" alt="SpoTracker playlists report ranking Spotify playlists by the time spent listening to their songs" width="2160" height="1350" loading="lazy" /></div>
+				<figcaption class="report-caption" data-i18n="reportsCap4">Playlists ranks your Spotify playlists by how much you actually listen to their songs, and finds the ones you never play.</figcaption>
+			</figure>
+			<figure class="report-panel" role="tabpanel" id="panel-stats" aria-labelledby="tab-stats" hidden>
+				<div class="report-shot"><img src="screenshots/stats.png" alt="SpoTracker stats report showing listening streaks, minutes per weekday and top artists by listening time" width="2160" height="1350" loading="lazy" /></div>
+				<figcaption class="report-caption" data-i18n="reportsCap5">Stats shows your listening streaks, the days you listen most and how your listening changes month to month.</figcaption>
+			</figure>
+			<figure class="report-panel" role="tabpanel" id="panel-share" aria-labelledby="tab-share" hidden>
+				<div class="report-shot"><img src="screenshots/share.png" alt="SpoTracker share page with post and story images of the last 30 days" width="2160" height="1350" loading="lazy" /></div>
+				<figcaption class="report-caption" data-i18n="reportsCap6">Share turns any period into an image for an Instagram post or a story, ready to download.</figcaption>
 			</figure>
 		</div>
 	</section>

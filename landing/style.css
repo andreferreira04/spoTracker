@@ -276,7 +276,7 @@ td.chart-plays { font-family: var(--ps-font-cond); font-size: 20px; font-weight:
 	.feature-item { grid-template-columns: 1fr; gap: 4px }
 	.obj-row { grid-template-columns: 1fr; row-gap: 12px; padding: 24px 0 }
 	.obj-q { font-size: 28px }
-	.tabs { gap: 24px }
+	.tabs { flex-wrap: wrap; column-gap: 24px; row-gap: 4px }
 	.report-caption { margin-top: 20px }
 	.download h2 { font-size: 48px }
 }
